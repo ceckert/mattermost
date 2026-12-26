@@ -9,11 +9,6 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
-const (
-	maxUsersLimit     = 200
-	maxUsersHardLimit = 250
-)
-
 // GetServerLimits returns the server's seat/post-history limits. The license-derived
 // limit fields and post-history fields are always computed (they are cheap and needed
 // by all users). The active user and single-channel guest counts are only computed when
@@ -25,11 +20,7 @@ func (a *App) GetServerLimits(includeUserCounts bool) (*model.ServerLimits, *mod
 	limits := &model.ServerLimits{}
 	license := a.License()
 
-	if license == nil && maxUsersLimit > 0 {
-		// Enforce hard-coded limits for unlicensed servers (no grace period).
-		limits.MaxUsersLimit = maxUsersLimit
-		limits.MaxUsersHardLimit = maxUsersHardLimit
-	} else if license != nil && license.IsSeatCountEnforced && license.Features != nil && license.Features.Users != nil {
+	if license != nil && license.IsSeatCountEnforced && license.Features != nil && license.Features.Users != nil {
 		// Enforce license limits as required by the license with configurable extra users.
 		licenseUserLimit := int64(*license.Features.Users)
 		limits.MaxUsersLimit = licenseUserLimit

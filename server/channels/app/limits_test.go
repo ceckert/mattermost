@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/mattermost/mattermost/server/v8/channels/app/platform"
 	"github.com/mattermost/mattermost/server/v8/channels/store"
 	storemocks "github.com/mattermost/mattermost/server/v8/channels/store/storetest/mocks"
 	"github.com/stretchr/testify/mock"
@@ -17,7 +18,7 @@ import (
 func TestGetServerLimits(t *testing.T) {
 	mainHelper.Parallel(t)
 
-	t.Run("unlicensed server shows hard-coded limits", func(t *testing.T) {
+	t.Run("unlicensed server shows no hard-coded user limits", func(t *testing.T) {
 		th := Setup(t).InitBasic(t)
 
 		th.App.Srv().SetLicense(nil)
@@ -27,8 +28,8 @@ func TestGetServerLimits(t *testing.T) {
 
 		// InitBasic creates 3 users by default
 		require.Equal(t, int64(3), serverLimits.ActiveUserCount)
-		require.Equal(t, int64(200), serverLimits.MaxUsersLimit)
-		require.Equal(t, int64(250), serverLimits.MaxUsersHardLimit)
+		require.Equal(t, int64(0), serverLimits.MaxUsersLimit)
+		require.Equal(t, int64(0), serverLimits.MaxUsersHardLimit)
 	})
 
 	t.Run("user counts are skipped when includeUserCounts is false", func(t *testing.T) {
@@ -47,8 +48,8 @@ func TestGetServerLimits(t *testing.T) {
 		require.Nil(t, appErr)
 		require.Equal(t, int64(0), withoutCounts.ActiveUserCount)
 		require.Equal(t, int64(0), withoutCounts.SingleChannelGuestCount)
-		require.Equal(t, int64(200), withoutCounts.MaxUsersLimit)
-		require.Equal(t, int64(250), withoutCounts.MaxUsersHardLimit)
+		require.Equal(t, int64(0), withoutCounts.MaxUsersLimit)
+		require.Equal(t, int64(0), withoutCounts.MaxUsersHardLimit)
 	})
 
 	t.Run("user count should increase on creating new user and decrease on permanently deleting", func(t *testing.T) {
@@ -280,13 +281,13 @@ func TestIsAtUserLimit(t *testing.T) {
 	mainHelper.Parallel(t)
 
 	t.Run("unlicensed server", func(t *testing.T) {
-		t.Run("below hard limit", func(t *testing.T) {
+		t.Run("below former limit", func(t *testing.T) {
 			th := SetupWithStoreMock(t)
 
 			th.App.Srv().SetLicense(nil)
 
 			mockUserStore := storemocks.UserStore{}
-			mockUserStore.On("Count", mock.Anything).Return(int64(200), nil) // Under hard limit of 250
+			mockUserStore.On("Count", mock.Anything).Return(int64(200), nil)
 			mockUserStore.On("AnalyticsGetSingleChannelGuestCount").Return(int64(0), nil)
 			mockStore := th.App.Srv().Store().(*storemocks.Store)
 			mockStore.On("User").Return(&mockUserStore)
@@ -296,36 +297,36 @@ func TestIsAtUserLimit(t *testing.T) {
 			require.False(t, atLimit)
 		})
 
-		t.Run("at hard limit", func(t *testing.T) {
+		t.Run("at former hard limit", func(t *testing.T) {
 			th := SetupWithStoreMock(t)
 
 			th.App.Srv().SetLicense(nil)
 
 			mockUserStore := storemocks.UserStore{}
-			mockUserStore.On("Count", mock.Anything).Return(int64(250), nil) // At hard limit of 250
+			mockUserStore.On("Count", mock.Anything).Return(int64(250), nil)
 			mockUserStore.On("AnalyticsGetSingleChannelGuestCount").Return(int64(0), nil)
 			mockStore := th.App.Srv().Store().(*storemocks.Store)
 			mockStore.On("User").Return(&mockUserStore)
 
 			atLimit, appErr := th.App.isAtUserLimit()
 			require.Nil(t, appErr)
-			require.True(t, atLimit)
+			require.False(t, atLimit)
 		})
 
-		t.Run("above hard limit", func(t *testing.T) {
+		t.Run("above former hard limit", func(t *testing.T) {
 			th := SetupWithStoreMock(t)
 
 			th.App.Srv().SetLicense(nil)
 
 			mockUserStore := storemocks.UserStore{}
-			mockUserStore.On("Count", mock.Anything).Return(int64(300), nil) // Over hard limit of 250
+			mockUserStore.On("Count", mock.Anything).Return(int64(300), nil)
 			mockUserStore.On("AnalyticsGetSingleChannelGuestCount").Return(int64(0), nil)
 			mockStore := th.App.Srv().Store().(*storemocks.Store)
 			mockStore.On("User").Return(&mockUserStore)
 
 			atLimit, appErr := th.App.isAtUserLimit()
 			require.Nil(t, appErr)
-			require.True(t, atLimit)
+			require.False(t, atLimit)
 		})
 	})
 
@@ -547,9 +548,8 @@ func TestExtraUsersBehavior(t *testing.T) {
 		serverLimits, appErr := th.App.GetServerLimits(true)
 		require.Nil(t, appErr)
 
-		// Unlicensed servers use hard-coded limits without extra users
-		require.Equal(t, int64(200), serverLimits.MaxUsersLimit)
-		require.Equal(t, int64(250), serverLimits.MaxUsersHardLimit)
+		require.Equal(t, int64(0), serverLimits.MaxUsersLimit)
+		require.Equal(t, int64(0), serverLimits.MaxUsersHardLimit)
 	})
 }
 
@@ -851,5 +851,66 @@ func TestGetPostHistoryLimit(t *testing.T) {
 
 		limit := th.App.GetPostHistoryLimit()
 		require.Equal(t, int64(2000), limit)
+	})
+}
+
+func newLimitsUnitTestApp(userCount int64, license *model.License) *App {
+	mockUserStore := &storemocks.UserStore{}
+	mockUserStore.On("Count", mock.Anything).Return(userCount, nil)
+	mockStore := &storemocks.Store{}
+	mockStore.On("User").Return(mockUserStore)
+	ps := &platform.PlatformService{
+		Store: mockStore,
+	}
+	if license != nil {
+		ps.SetLicense(license)
+	}
+	return &App{
+		ch: &Channels{
+			srv: &Server{
+				platform: ps,
+			},
+		},
+	}
+}
+
+func TestGetServerLimitsUnlicensedNoCap(t *testing.T) {
+	t.Run("unlicensed server reports zero user limits without counts", func(t *testing.T) {
+		app := newLimitsUnitTestApp(1000, nil)
+
+		limits, appErr := app.GetServerLimits(false)
+		require.Nil(t, appErr)
+		require.Equal(t, int64(0), limits.MaxUsersLimit)
+		require.Equal(t, int64(0), limits.MaxUsersHardLimit)
+		require.Equal(t, int64(0), limits.ActiveUserCount)
+	})
+
+	t.Run("unlicensed server allows user counts above 250", func(t *testing.T) {
+		app := newLimitsUnitTestApp(1000, nil)
+
+		limits, appErr := app.GetServerLimits(true)
+		require.Nil(t, appErr)
+		require.Equal(t, int64(1000), limits.ActiveUserCount)
+		require.Equal(t, int64(0), limits.MaxUsersLimit)
+		require.Equal(t, int64(0), limits.MaxUsersHardLimit)
+
+		atLimit, appErr := app.isAtUserLimit()
+		require.Nil(t, appErr)
+		require.False(t, atLimit)
+	})
+
+	t.Run("licensed seat enforcement still applies when configured", func(t *testing.T) {
+		userLimit := 100
+		extraUsers := 10
+		license := model.NewTestLicense("")
+		license.IsSeatCountEnforced = true
+		license.Features.Users = &userLimit
+		license.ExtraUsers = &extraUsers
+		app := newLimitsUnitTestApp(110, license)
+
+		limits, appErr := app.GetServerLimits(false)
+		require.Nil(t, appErr)
+		require.Equal(t, int64(100), limits.MaxUsersLimit)
+		require.Equal(t, int64(110), limits.MaxUsersHardLimit)
 	})
 }

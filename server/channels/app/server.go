@@ -117,6 +117,7 @@ type Server struct {
 	PushNotificationsHub   PushNotificationsHub
 	pushNotificationClient *http.Client // TODO: move this to it's own package
 	outgoingWebhookClient  *http.Client
+	sleepWakeWebhook       *sleepWakeWebhookEmitter
 
 	runEssentialJobs bool
 	Jobs             *jobs.JobServer
@@ -670,6 +671,8 @@ func NewServer(options ...Option) (*Server, error) {
 		return s, nil
 	}
 
+	s.sleepWakeWebhook = newSleepWakeWebhookEmitterFromEnv(s.Log())
+
 	s.platform.AddConfigListener(func(oldCfg, newCfg *model.Config) {
 		appInstance := New(ServerConnector(s.Channels()))
 		if *oldCfg.GuestAccountsSettings.Enable && !*newCfg.GuestAccountsSettings.Enable {
@@ -914,6 +917,7 @@ func (s *Server) Shutdown() {
 	// Push notification hub needs to be shutdown after HTTP server
 	// to prevent stray requests from generating a push notification after it's shut down.
 	s.StopPushNotificationsHubWorkers()
+	s.sleepWakeWebhook.Close()
 
 	s.platform.StopSearchEngine()
 

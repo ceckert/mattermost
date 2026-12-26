@@ -115,6 +115,8 @@ func (a *App) SaveReactionForPost(rctx request.CTX, reaction *model.Reaction) (*
 
 	a.sendReactionEvent(rctx, model.WebsocketEventReactionAdded, reaction, post)
 
+	a.emitSleepWakeEvent(post.ChannelId, post.Id, sleepWakeEventReactionAdded)
+
 	return reaction, nil
 }
 

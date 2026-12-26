@@ -596,6 +596,8 @@ func (a *App) CreatePost(rctx request.CTX, post *model.Post, channel *model.Chan
 		rctx.Logger().Warn("Failed to handle post events", mlog.Err(err))
 	}
 
+	a.emitSleepWakeEvent(rpost.ChannelId, rpost.Id, sleepWakeEventPosted)
+
 	// Send any ephemeral posts after the post is created to ensure it shows up after the latest post created
 	if ephemeralPost != nil {
 		a.SendEphemeralPost(rctx, post.UserId, ephemeralPost)
@@ -1261,6 +1263,8 @@ func (a *App) UpdatePost(rctx request.CTX, receivedUpdatedPost *model.Post, upda
 	}
 
 	a.invalidateCacheForChannelPosts(rpost.ChannelId)
+
+	a.emitSleepWakeEvent(rpost.ChannelId, rpost.Id, sleepWakeEventPostEdited)
 
 	userID := rctx.Session().UserId
 	sanitizedPost, isMemberForPreviews, appErr := a.SanitizePostMetadataForUser(rctx, rpost, userID)
